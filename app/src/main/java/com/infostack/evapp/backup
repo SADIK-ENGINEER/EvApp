@@ -1,0 +1,220 @@
+package com.infostack.evapp
+
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.util.Log
+import androidx.annotation.RequiresPermission
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.OnMapReadyCallback
+import com.google.android.gms.maps.SupportMapFragment
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MarkerOptions
+import com.google.android.libraries.places.api.Places
+import com.google.android.libraries.places.api.model.Place
+import com.google.android.libraries.places.api.net.FindCurrentPlaceRequest
+import com.google.android.libraries.places.api.net.PlacesClient
+import com.squareup.okhttp.Call
+import com.squareup.okhttp.Callback
+import com.squareup.okhttp.OkHttpClient
+import com.squareup.okhttp.Request
+import com.squareup.okhttp.Response
+import org.json.JSONObject
+import java.io.IOException
+
+class MainActivity : AppCompatActivity(), OnMapReadyCallback {
+
+
+
+    private lateinit var mMap: GoogleMap
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    lateinit var placesClient: PlacesClient
+
+    @RequiresPermission(allOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        // Initialize Places
+        if (!Places.isInitialized()) {
+            Places.initialize(applicationContext, getString(R.string.google_maps_key))
+        }
+//        placesClient = Places.createClient(this)
+
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+
+        val mapFragment =
+            supportFragmentManager.findFragmentById(R.id.map) as SupportMapFragment
+        mapFragment.getMapAsync(this)
+
+        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
+            if (location != null) {
+                mMap.isMyLocationEnabled = true
+                mMap.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(
+                        LatLng(location.latitude, location.longitude),
+                        14f
+                    )
+                )
+                fetchNearbyEVStations(location.latitude, location.longitude)
+            }
+        }
+    }
+
+    private fun checkLocationPermissionAndFetch() {
+        if (ActivityCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
+                100
+            )
+        } else {
+            getCurrentLocation()
+        }
+    }
+
+    @RequiresPermission(allOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
+    private fun getCurrentLocation() {
+        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
+            if (location != null) {
+                mMap.isMyLocationEnabled = true
+                mMap.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(
+                        LatLng(location.latitude, location.longitude),
+                        14f
+                    )
+                )
+                fetchNearbyEVStations(location.latitude, location.longitude)
+            }
+        }
+    }
+
+    @RequiresPermission(allOf = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION])
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 100 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            getCurrentLocation()
+        }
+    }
+
+
+    override fun onMapReady(googleMap: GoogleMap) {
+        mMap = googleMap
+
+        if (ActivityCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
+                1
+            )
+            return
+        }
+
+        mMap.isMyLocationEnabled = true
+
+        // 🇮🇳 INDIA CENTER
+        mMap.moveCamera(
+            CameraUpdateFactory.newLatLngZoom(
+                LatLng(22.5937, 78.9629),
+                4.5f
+            )
+        )
+
+        // 🔌 EV STATIONS (ALL INDIA DUMMY DATA)
+        addChargingPoint(18.5204, 73.8567, "Pune EV Station", "Fast", "Available")
+        addChargingPoint(19.0760, 72.8777, "Mumbai EV Station", "Fast", "Busy")
+        addChargingPoint(21.1458, 79.0882, "Nagpur EV Station", "Normal", "Available")
+        addChargingPoint(17.6599, 75.9064, "Solapur EV Station", "Fast", "Available")
+        addChargingPoint(28.6139, 77.2090, "Delhi EV Hub", "Fast", "Available")
+        addChargingPoint(12.9716, 77.5946, "Bangalore EV Station", "Fast", "Busy")
+        addChargingPoint(13.0827, 80.2707, "Chennai EV Station", "Fast", "Available")
+        addChargingPoint(22.5726, 88.3639, "Kolkata EV Station", "Fast", "Available")
+
+        // ✅ MARKER CLICK
+        mMap.setOnMarkerClickListener { marker ->
+            val intent = Intent(this, StationDetailActivity::class.java)
+            intent.putExtra("name", marker.title ?: "EV Station")
+            // Pass the combined string (e.g., "Fast|Available")
+            intent.putExtra("info", marker.tag?.toString() ?: "Fast|Available")
+            startActivity(intent)
+            true
+        }
+    }
+
+
+
+    fun fetchNearbyEVStations(userLat: Double, userLng: Double) {
+        val apiKey = getString(R.string.google_maps_key)
+        val radius = 5000
+        val location = "${userLat},${userLng}"
+        val url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json" +
+                "?location=$location&radius=$radius&type=charging_station&key=$apiKey"
+
+        val client = OkHttpClient()
+        val request = Request.Builder().url(url).build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(request: Request?, e: IOException?) {
+                Log.e("PlacesAPI", "Failed: $e")
+            }
+
+            override fun onResponse(response: Response?) {
+                val body = response?.body()?.string() ?: return
+                val json = JSONObject(body)
+                val results = json.getJSONArray("results")
+
+                runOnUiThread {
+                    for (i in 0 until results.length()) {
+                        val item = results.getJSONObject(i)
+                        val name = item.getString("name")
+                        val loc = item.getJSONObject("geometry").getJSONObject("location")
+                        val lat = loc.getDouble("lat")
+                        val lng = loc.getDouble("lng")
+
+                        val marker = mMap.addMarker(
+                            MarkerOptions()
+                                .position(LatLng(lat, lng))
+                                .title(name)
+                        )
+                        marker?.tag = "EV Charging Station"
+                    }
+                }
+            }
+        })
+    }
+
+    private fun addChargingPoint(
+        lat: Double,
+        lng: Double,
+        name: String,
+        chargerType: String,
+        status: String
+    ) {
+        val marker = mMap.addMarker(
+            MarkerOptions()
+                .position(LatLng(lat, lng))
+                .title(name)
+        )
+        // Store data as "Type|Status" string
+        marker?.tag = "$chargerType|$status"
+    }
+}

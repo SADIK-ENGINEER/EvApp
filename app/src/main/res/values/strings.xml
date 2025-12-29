@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">EvApp</string>
+    <string name="google_maps_key">AIzaSyCeiE0QMn4K5NoSUcQesyVXuSCpWTYpO3o</string>
+    <string name="center_on_my_location">Center on my location</string>
+</resources>
